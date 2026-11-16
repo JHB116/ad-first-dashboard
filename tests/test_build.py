@@ -315,3 +315,23 @@ def test_cache_refreshes_when_file_replaced_with_old_mtime(tmp_path, monkeypatch
     os.utime(p, ns=(old_mtime, old_mtime))
     df2, miss2 = bd.load_prepped(p)
     assert 'nrv' not in miss2 and df2['date'].nunique() == 3
+
+
+def test_file_format_by_content(tmp_path):
+    # 확장자가 아니라 내용으로 형식을 정한다 — 이름만 .xlsx 인 csv · xlsb, 진짜 xlsx, 읽을 수 없는 파일(OLE · DRM 등)
+    import zipfile
+    import pytest
+    csv = tmp_path / 'a.xlsx'
+    csv.write_text('기간_일자,지표_광고비\n2026-01-01,1\n', encoding='utf-8-sig')
+    assert bd.file_format(csv) == 'csv'
+    xlsb = tmp_path / 'b.xlsx'
+    with zipfile.ZipFile(xlsb, 'w') as z:
+        z.writestr('xl/workbook.bin', b'')
+    assert bd.file_format(xlsb) == 'xlsb'
+    real = tmp_path / 'c.xlsx'
+    pd.DataFrame({'기간_일자': ['2026-01-01'], '지표_광고비': [1]}).to_excel(real, sheet_name='로우', index=False)
+    assert bd.file_format(real) == 'xlsx'
+    ole = tmp_path / 'd.xlsx'
+    ole.write_bytes(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\x00' * 100)
+    with pytest.raises(ValueError, match='DRM'):
+        bd.file_format(ole)

@@ -211,18 +211,43 @@ def site_canon(c) -> str:
     return c
 
 
+def file_format(path: Path) -> str:
+    """확장자 대신 파일 내용으로 형식을 정한다 — 'xlsb' · 'xlsx' · 'csv' · 'pkl'.
+    이름만 .xlsx 인 xlsb · csv 도 읽는다. 사내 보안(DRM) · 암호 · 옛 xls 처럼 읽을 수 없는 파일은 한글 안내로 멈춘다"""
+    path = Path(path)
+    if path.suffix.lower() == '.pkl':                     # 테스트용
+        return 'pkl'
+    with open(path, 'rb') as fh:
+        head = fh.read(8)
+    if head[:4] == b'PK\x03\x04':                         # zip — xlsx · xlsm · xlsb 모두 zip
+        import zipfile
+        try:
+            names = set(zipfile.ZipFile(path).namelist())
+        except zipfile.BadZipFile:
+            names = set()
+        if 'xl/workbook.bin' in names:
+            return 'xlsb'
+        if 'xl/workbook.xml' in names:
+            return 'xlsx'
+    elif head != b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':  # OLE(옛 xls · DRM · 암호 걸린 파일)이 아니면 csv 로 본다
+        return 'csv'
+    raise ValueError(f'{path.name}: 엑셀 · csv 형식으로 읽을 수 없는 파일입니다. 사내 보안(DRM) · 암호가 걸렸거나, '
+                     'OneDrive 에서 아직 내려받지 않았거나, 옛 엑셀(.xls) 형식일 수 있습니다. '
+                     '엑셀에서 열어 "다른 이름으로 저장 → Excel 바이너리 통합 문서(.xlsb)"로 저장한 뒤 그 파일을 넣어 주세요')
+
+
 def source_kind(path: Path) -> str:
     """원천 종류: 'row'(로우 시트) · 'site'(사이트검색 리포트 — 로우 시트 없이 숨김_AF코드성과 시트, 또는 그 헤더의 csv)"""
     path = Path(path)
-    ext = path.suffix.lower()
-    if ext == '.xlsb':
+    ext = file_format(path)
+    if ext == 'xlsb':
         from pyxlsb import open_workbook
         with open_workbook(str(path)) as wb:
             sheets = wb.sheets
-    elif ext in ('.xlsx', '.xlsm'):
-        sheets = pd.ExcelFile(path).sheet_names
+    elif ext == 'xlsx':
+        sheets = pd.ExcelFile(path, engine='openpyxl').sheet_names
     else:
-        header = list(pd.read_pickle(path).columns) if ext == '.pkl' else sniff_csv(path)[2]
+        header = list(pd.read_pickle(path).columns) if ext == 'pkl' else sniff_csv(path)[2]
         header = [str(h).strip() for h in header]
         return 'site' if ROW_DATE not in header and '날짜' in header and '보고_캠페인' in header else 'row'
     return 'site' if ROW_SHEET not in sheets and SITE_SHEET in sheets else 'row'
@@ -280,15 +305,15 @@ def iter_raw(path: Path, kind: str | None = None):
     """원천 파일 → WANT 컬럼 DataFrame 덩어리들 (xlsb · csv 는 CHUNK 행씩). kind 를 안 주면 파일을 보고 정한다"""
     path = Path(path)
     kind = kind or source_kind(path)
-    ext = path.suffix.lower()
+    ext = file_format(path)
     tag, sheet, dcol = _label(kind)
     mapper = site_canon if kind == 'site' else canon
-    if ext == '.xlsb':
+    if ext == 'xlsb':
         yield from iter_xlsb(path, kind)
-    elif ext == '.pkl':                                   # 테스트용
+    elif ext == 'pkl':                                    # 테스트용
         yield _norm(pd.read_pickle(path), path.name, kind)
-    elif ext in ('.xlsx', '.xlsm'):
-        xl = pd.ExcelFile(path)
+    elif ext == 'xlsx':
+        xl = pd.ExcelFile(path, engine='openpyxl')
         yield _norm(xl.parse(sheet if sheet in xl.sheet_names else xl.sheet_names[0], dtype=str), path.name, kind)
     else:
         enc, sep, header, errors = sniff_csv(path)
@@ -382,7 +407,7 @@ def load_prepped(path: Path, use_cache: bool = True, kind: str = 'row') -> tuple
     덩어리마다 바로 합산해 메모리를 원천 크기의 일부만 쓴다. xlsb · csv 는 data/cache/ 에 결과를 캐시"""
     path = Path(path)
     cache = CACHE_DIR / f'{path.name}.v3.pkl'
-    cacheable = use_cache and path.suffix.lower() in ('.xlsb', '.csv')
+    cacheable = use_cache and path.suffix.lower() in ROW_EXT and file_format(path) in ('xlsb', 'csv')
     # 캐시는 같은 파일(크기 · 수정시각)이고 읽는 지표 목록이 같을 때만 쓴다
     #  — 같은 이름으로 파일을 바꿔 넣거나(복사하면 수정시각이 예전 그대로일 수 있음) 지표가 늘면 다시 읽는다
     st = path.stat()
