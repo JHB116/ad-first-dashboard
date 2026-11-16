@@ -1513,7 +1513,7 @@ window.AD_GEMINI_RECEIVE = r => {
   if ($id('memoSec')) renderMemos();
 };
 
-const MET_NAME = { cost: '광고비', uv: 'UV', uvn: '비회원UV', join: '가입', fp: '첫구매', fpr: '첫구매거래액', fpn: '첫구매(순결제)', nb: '신규고객수', nrev: '신규거래액', nrv: '순결제거래액', buy: '구매고객', rev: '거래액', wb: '윈백 구매고객' };
+const MET_NAME = { cost: '광고비', uv: 'UV', uvn: '비회원UV', join: '가입', fp: '첫구매', fpr: '첫구매거래액', fpn: '첫구매(순결제)', nb: '순결제신규고객수', nrev: '순결제신규거래액', nrv: '순결제거래액', buy: '구매고객', rev: '거래액', wb: '윈백 구매고객' };
 // 원천에 컬럼이 없어 '데이터 없음'으로 둔 지표 · 기간
 function naNote() {
   const na = (P.source.row || {}).na || {};
@@ -1524,7 +1524,7 @@ function naNote() {
 function siteNote() {
   const si = (P.source.row || {}).site, sd = (P.row || {}).siteDates || [];
   if (!si || !sd.length) return '<li>사이트검색광고: 로우 값 (사이트검색 리포트를 넣으면 그 날짜는 리포트 값으로 바뀐다)</li>';
-  const nm = { cost: '광고비', join: '가입', fp: '첫구매', fpr: '첫구매거래액', nrev: '신규거래액' }, money = { cost: 1, fpr: 1, nrev: 1 };
+  const nm = { cost: '광고비', join: '가입', fp: '첫구매', fpr: '첫구매거래액', nrev: '순결제신규거래액' }, money = { cost: 1, fpr: 1, nrev: 1 };
   const v = (m, x) => x == null ? '–' : money[m] ? C.fmt('money', x, { fixed: true }) + '백만' : C.fmtNum(x, 0);
   const cmp = Object.entries(si.cmp || {}).map(([m, [a, b]]) => `${nm[m] || m} ${v(m, a)} → ${v(m, b)}`).join(' · ');
   return `<li><b>사이트검색광고: ${sd.length}일(${ymd(sd[0])}~${ymd(sd[sd.length - 1])})은 사이트검색 리포트(숨김_AF코드성과) 값</b> — 로우의 사이트검색광고 행 대신 씀(드릴다운에서 보고 캠페인 · 보고 그룹 · 카테고리 · 구분(소재)로 나눠 볼 수 있음 — 비교 기간도 리포트가 있어야 항목별 비교가 맞다). 마지막 리포트(${ymd(si.from)}~${ymd(si.to)}) 로우 → 리포트 합계: ${esc(cmp)}${si.files && si.files.length ? ` · ${esc(si.files.slice(-2).join(', '))}` : ''}</li>`;
@@ -1537,7 +1537,7 @@ function notesTrend() {
     <li>메시지: 광고유형 Message · PA: 광고유형 PA(상품피드) · 합계 = 선택한 유형의 합</li>
     <li>미분류(APP·viral·'-') 제외: ${(un.rows || 0).toLocaleString()}행 · 광고비 ${C.fmt('money', un.cost || 0)}백만원 · 가입 ${(un.join || 0).toLocaleString()}명 (전체 기간)</li>
     <li>UV = UV(전체) · 비회원UV = UV(비회원) · <b>가입률 = 가입 ÷ 비회원UV</b> · <b>첫구매전환율 = 첫구매객수 ÷ 비회원UV</b> · <b>가입첫구매전환율 = 첫구매객수 ÷ 가입자수</b> · 구매고객수 = 총결제고객수 (비율은 합계 ÷ 합계)</li>
-    <li><b>첫구매객수 = 총결제고객수(첫구매)</b> · 첫구매거래액 = 총결제거래액(첫구매) — 일보고서 시트 '첫구매수'(순결제 기준)보다 큼. 신규고객수 = 당년신규순결제고객수 · 신규거래액 = 당년신규순결제거래액 · 순결제거래액 = 순결제거래액(전체) · <b>순결제ROAS = 순결제거래액 ÷ 광고비</b>(합계 ÷ 합계) · 첫구매거래액 · 신규거래액 카드는 연한 파랑으로 강조</li>
+    <li><b>첫구매객수 = 총결제고객수(첫구매)</b> · 첫구매거래액 = 총결제거래액(첫구매) — 일보고서 시트 '첫구매수'(순결제 기준)보다 큼. 순결제신규고객수 = 당년신규순결제고객수 · 순결제신규거래액 = 당년신규순결제거래액 · 순결제거래액 = 순결제거래액(전체) · <b>순결제ROAS = 순결제거래액 ÷ 광고비</b>(합계 ÷ 합계) · 첫구매거래액 · 순결제신규거래액 카드는 연한 파랑으로 강조</li>
     <li>일평균 = 기간 합 ÷ 데이터가 있는 일수. CPA·비율 = 합계 ÷ 합계(일평균의 평균 아님). 광고비 음수 행(서비스비용 조정분)도 그대로 합산</li>
     <li>흐름 · 실적 표: 기준 연도(파란 실선) · 전년(진회색 실선) · 전전년(회색 점선)을 겹쳐 그림. 월 — 같은 달(진행 중인 달은 앞의 해도 같은 일수만) / 주 · 일 — 364일 · 728일 전 같은 요일. 전년비 = 기준 연도 vs 바로 앞 해</li>
     <li>비교 '선택': 흐름 · 실적 표가 실적기간(파란 실선) vs 비교기간(진회색 점선)으로 바뀜 — 같은 순서의 날짜끼리(1일째 ↔ 1일째, 월별 · 주별 · 일별 버튼으로 묶음 단위 선택), 표 맨 앞 열 = 기간 전체</li>
@@ -1580,7 +1580,7 @@ function renderDrill(main) {
       <span class="field">단계 ${[0, 1, 2, 3, 4].map(dimSel).join(' › ')}</span>
       <label class="field">검색 <input type="search" id="drQ" placeholder="캠페인·매체 이름" value="${esc(D.q || '')}"></label>
       <label class="field"><input type="checkbox" id="drSmall"${D.hideSmall ? ' checked' : ''}> 실적 미미 항목 숨김</label>
-      <label class="field">정렬 <select id="drSort"><option value="default"${D.sort === 'default' ? ' selected' : ''} title="광고유형은 브랜드검색광고 › 사이트검색광고 › 쇼핑검색광고 › DA › DA(페이먼츠) › 메시지 › PA 순, 그 외 단계는 신규거래액 큰 순">기본</option>${DRILL_COLS.map(k => `<option value="${k}"${D.sort === k ? ' selected' : ''}>${C.METRIC[k].n}</option>`).join('')}</select></label>
+      <label class="field">정렬 <select id="drSort"><option value="default"${D.sort === 'default' ? ' selected' : ''} title="광고유형은 브랜드검색광고 › 사이트검색광고 › 쇼핑검색광고 › DA › DA(페이먼츠) › 메시지 › PA 순, 그 외 단계는 순결제신규거래액 큰 순">기본</option>${DRILL_COLS.map(k => `<option value="${k}"${D.sort === k ? ' selected' : ''}>${C.METRIC[k].n}</option>`).join('')}</select></label>
       <button class="lnk" id="drFold" type="button">모두 접기</button>
       <button class="btn" data-csv-for="drTbl" data-name="드릴다운_${esc(at.key)}">CSV</button>
     </div></div></section>
@@ -1600,7 +1600,7 @@ function renderDrill(main) {
   const open = new Set(D.open);
   const sortK = D.sort && (D.sort === 'default' || C.METRIC[D.sort]) ? D.sort : 'default';
   const sortV = (n, k = sortK) => { const v = val(k, n.s[0], days[0]); return v == null ? -Infinity : (C.METRIC[k].lowerBetter ? -v : v); };
-  // 기본: 광고유형 단계는 정해진 유형 순서, 그 외 단계는 신규거래액 큰 순
+  // 기본: 광고유형 단계는 정해진 유형 순서, 그 외 단계는 순결제신규거래액 큰 순
   const typeRank = n => { const r = C.TYPES.indexOf(n.v); return r < 0 ? 99 : r; };
   const sortFn = sortK === 'default' ? (a, b) => (a.dim === 't' ? typeRank(a) - typeRank(b) : sortV(b, 'nrev') - sortV(a, 'nrev')) : (a, b) => sortV(b) - sortV(a);
   // 검색: 이름이 맞는 항목 + 그 상위(경로) + 그 하위 전부를 보여 준다
@@ -1683,13 +1683,13 @@ function clsP(p, lowerBetter) { if (p == null || Math.abs(p) < 0.05) return ''; 
 // 첫구매 진단 지표 카드 — 추이 카드와 같은 15개 · 같은 순서 (전부 표시)
 const DG_METS = C.METRICS.map(m => m.k);
 const HL_METS = new Set(['fpr', 'nrev']);   // 카드에서 연한 파랑으로 강조
-// 드릴다운 표 열로 고르는 지표 — 기본 첫구매거래액 · 신규거래액
+// 드릴다운 표 열로 고르는 지표 — 기본 첫구매거래액 · 순결제신규거래액
 const DG_DEF = ['fpr', 'nrev'];
 function dgMets() { const m = new Set(S.diag.mets || []); const out = DG_METS.filter(k => m.has(k)); return out.length ? out : DG_DEF.slice(); }
 // 구성 효과 분해 기준 지표 — 카드 16개 전부
 //  sum   : 명 · 금액 지표. 항목별 증감 폭포, 분모(den)가 있으면 비중(num ÷ den)을 구성 · 내부 효과로 나눈다
 //  ratio : 비율 · CPA 지표. 그 비율(num ÷ den) 자체를 나누고, 폭포는 항목별 비율 변화 기여(구성 + 내부)
-const COMP_DEN = { join: ['uvn', '가입률'], fp: ['buy', '첫구매 비중'], fpr: ['rev', '첫구매거래액 비중'], nb: ['buy', '신규고객 비중'], nrev: ['nrv', '신규거래액 비중'], uvn: ['uv', '비회원UV 비중'] };
+const COMP_DEN = { join: ['uvn', '가입률'], fp: ['buy', '첫구매 비중'], fpr: ['rev', '첫구매거래액 비중'], nb: ['buy', '순결제신규고객 비중'], nrev: ['nrv', '순결제신규거래액 비중'], uvn: ['uv', '비회원UV 비중'] };
 const mName = k => (C.METRIC[k] || {}).n || ({ rev: '총결제거래액' })[k] || k;
 const DG_COMP = Object.fromEntries(C.METRICS.map(M => {
   if (M.kind === 'ratio' || M.kind === 'cpa') {
@@ -1753,7 +1753,7 @@ function driver(tot, parts) {
   const opp = parts.filter(x => x !== main && x[1] * Math.sign(tot) < -0.5);
   return ` → 주로 ${main[0]} 때문${opp.length ? ` (반대 방향: ${opp.map(([n, p]) => `${n} ${sgn(p)}`).join(' · ')})` : ''}`;
 }
-// 매체별 · 매체 상세(캠페인)별 첫구매거래액 · 신규거래액 변화 — 항목마다 최근 − 계절요일보정(일평균)
+// 매체별 · 매체 상세(캠페인)별 첫구매거래액 · 순결제신규거래액 변화 — 항목마다 최근 − 계절요일보정(일평균)
 function mediaMoves(rg) {
   const es = C.expSets(R, rg), dims = ['t', 'md', ...(R.dims.camp ? ['camp'] : [])];
   const t = C.tree(R, { where: dgWhere(), dims, sets: es.sets, mets: ['fpr', 'nrev'] });
@@ -1788,9 +1788,9 @@ function diagCard(bl, F, mv) {
       v('uvn') != null && v('jr') != null ? `가입 ${pctB(v('join'))} = 비회원UV ${pctB(v('uvn'))} × 가입률 ${pctB(v('jr'))}${driver(v('join'), [['비회원UV', v('uvn')], ['가입률', v('jr')]])}` : '',
       moveLines(mv.fpr.md, '매체별'), moveLines(mv.fpr.camp, '매체 상세(캠페인)'),
     ], driver(v('fpr'), [['첫구매객수', v('fp')], ['첫구매 객단가', aov]]))}
-    ${line(`신규거래액 계절요일보정 대비 ${pctB(v('nrev'))} = 신규고객수 ${pctB(v('nb'))} × 신규 객단가 ${pctB(naov)}`, [
+    ${line(`순결제신규거래액 계절요일보정 대비 ${pctB(v('nrev'))} = 순결제신규고객수 ${pctB(v('nb'))} × 순결제신규 객단가 ${pctB(naov)}`, [
       moveLines(mv.nrev.md, '매체별'), moveLines(mv.nrev.camp, '매체 상세(캠페인)'),
-    ], driver(v('nrev'), [['신규고객수', v('nb')], ['신규 객단가', naov]]))}
+    ], driver(v('nrev'), [['순결제신규고객수', v('nb')], ['순결제신규 객단가', naov]]))}
     ${line(`효율(계절요일보정 대비): 광고비 ${pctB(cost)} · 첫구매CPA ${pctB(fcpa, true)} · 순결제ROAS ${pctB(v('roas'))}`, [], eff)}`;
 }
 
@@ -2006,9 +2006,9 @@ function renderDiag(main) {
     <div class="card tbl-wrap" style="margin-top:12px"><table class="grid" id="dgBr"></table></div><div class="hint" id="dgBrNote" style="margin-top:4px"></div>${FILL_NOTE}
 </section>
     <section><div class="card pad"><ul class="notes">
-      <li>구매고객 = 총결제고객수 · 첫구매객수 = 총결제고객수(첫구매) · 첫구매 비중 = 첫구매 ÷ 구매고객 · 첫구매전환율 = 첫구매객수 ÷ 비회원UV · 가입첫구매전환율 = 첫구매객수 ÷ 가입자수 · 첫구매 객단가 = 첫구매거래액 ÷ 첫구매객수 · 신규 객단가 = 신규거래액 ÷ 신규고객수</li>
+      <li>구매고객 = 총결제고객수 · 첫구매객수 = 총결제고객수(첫구매) · 첫구매 비중 = 첫구매 ÷ 구매고객 · 첫구매전환율 = 첫구매객수 ÷ 비회원UV · 가입첫구매전환율 = 첫구매객수 ÷ 가입자수 · 첫구매 객단가 = 첫구매거래액 ÷ 첫구매객수 · 순결제신규 객단가 = 순결제신규거래액 ÷ 순결제신규고객수</li>
       <li>구성 효과 분해는 <b>계절요일보정 → 최근</b>을 나눈다(항목마다 분자 · 분모의 계절요일보정에서 출발, 비교 연도 데이터가 없으면 베이스라인). 폭포 · Δ · 기여 · 구성/내부 효과 모두 같은 출발점</li>
-      <li>구성 효과 분해 기준 지표: 카드 16개 전부. 비율 · CPA 는 그 비율 자체를 나눈다(폭포 = 항목별 비율 변화 기여). 명 · 금액은 항목별 증감 + 비중 분해 — 가입 ÷ 비회원UV · 첫구매객수 ÷ 구매고객수 · 첫구매거래액 ÷ 총결제거래액 · 신규고객수 ÷ 구매고객수 · 신규거래액 ÷ 순결제거래액 · 비회원UV ÷ UV. 광고비 · UV · 순결제거래액은 분모가 없어 증감만</li>
+      <li>구성 효과 분해 기준 지표: 카드 16개 전부. 비율 · CPA 는 그 비율 자체를 나눈다(폭포 = 항목별 비율 변화 기여). 명 · 금액은 항목별 증감 + 비중 분해 — 가입 ÷ 비회원UV · 첫구매객수 ÷ 구매고객수 · 첫구매거래액 ÷ 총결제거래액 · 순결제신규고객수 ÷ 구매고객수 · 순결제신규거래액 ÷ 순결제거래액 · 비회원UV ÷ UV. 광고비 · UV · 순결제거래액은 분모가 없어 증감만</li>
       <li>"개선 없음" ≠ "유지": 계절요일보정을 못 넘으면 "계절요일보정 대비 -x%", 비중이 내려가면 악화로 판정</li>
       <li>첫구매 고객은 정의상 기존 고객이 아니므로 비중 하락의 원인으로 '앱 이용자 누적'을 쓰지 않는다. 구성 효과(브랜드/기획전 · 캠페인 · 이벤트)를 먼저 분해한 뒤 남는 내부 효과만 트래킹 이슈로 해석</li>
       <li>모든 비교는 일평균, 기간 일수 · 요일 구성 명시 · PAYCO/토스 프로모션 같은 이벤트성 스파이크는 분리해서 본다</li></ul></div></section>`;

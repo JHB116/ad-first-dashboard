@@ -114,6 +114,8 @@ def test_alias_column_name(payload):
 
 
 def test_canon_header_variants():
+    assert bd.canon('지표_순결제고객수(당년신규)') == '지표_당년신규순결제고객수'
+    assert bd.canon('지표_순결제거래액 (당년신규)') == '지표_당년신규순결제거래액'
     assert bd.canon(' 지표_UV（회원） ') == '지표_UV(회원)'
     assert bd.canon('지표_UV (비회원)') == '지표_UV(비회원)'
     assert bd.canon('지표_회원UV') == '지표_UV(회원)'
