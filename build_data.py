@@ -11,7 +11,7 @@
 로우와 리포트를 같이 넣으면 ..._사이트검색포함.json.gz) → 대시보드에 끌어다 놓으면 저장된 데이터에 날짜 단위로 합쳐진다.
 Streamlit 화면의 '원천 파일 올리기'도 같은 함수(build)를 쓴다.
 
-- 로우 원천: 시트 '로우'(첫 행 헤더). 일일보고서 xlsb 전체든, 로우 시트만 뽑은 파일이든, csv 든 같다.
+- 로우 원천: 시트 '로우'(첫 행 헤더). 없으면 가장 최근 'YY년_로우'(예: 26년_로우) 시트. 일일보고서 xlsb 전체든, 로우 시트만 뽑은 파일이든, csv 든 같다.
 - 같은 날짜가 여러 파일에 있으면 뒤(수정시각이 늦은) 파일 값을 쓴다. 기존 백업보다 새 파일이 우선.
 - 읽은 결과는 data/cache/ 에 저장해 두고, 원본이 바뀌지 않았으면 다시 읽지 않는다(예: 2024년 csv 는 처음 한 번만).
 - 집계 규칙은 docs/METRICS.md 와 같다. 바꾸면 문서와 tests/ 도 함께 고친다.
@@ -23,6 +23,7 @@ import datetime as dt
 import gzip
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -36,11 +37,24 @@ CACHE_DIR = ROOT / 'data' / 'cache'
 OUT_DIR = ROOT / 'backup'
 
 FORMAT = 'ad-new-dashboard-backup'
-BUILD_VERSION = '2026-11-13 부서명 차원 · 2026-10-23b 사이트검색 백업 이름 구분 · 사이트검색 리포트 · 비회원UV(회원UV 계산)'   # 빌드 로그 첫 줄 — PC 의 build_data.py 가 최신인지 확인용
+BUILD_VERSION = '2026-11-26 로우 시트 연도 분리(26년_로우) · 2026-11-13 부서명 차원 · 2026-10-23b 사이트검색 백업 이름 구분 · 사이트검색 리포트 · 비회원UV(회원UV 계산)'   # 빌드 로그 첫 줄 — PC 의 build_data.py 가 최신인지 확인용
 VERSION = 1
 
 # ── 1-A. 로우 시트 ─────────────────────────────────────────────────────
 ROW_SHEET = '로우'
+# 2026-11 부터 일일보고서가 로우를 연도별 시트('26년_로우' · '25년_로우')로 나눈다.
+# '로우' 시트가 없으면 가장 최근 연도 시트만 읽는다 (지난 연도 날짜는 기존 백업에 남아 있다)
+ROW_SHEET_YEAR = re.compile(r'^\s*(\d{2})년_로우\s*$')
+
+
+def row_sheet(sheets) -> str | None:
+    """시트 목록에서 읽을 로우 시트 이름: '로우' → 없으면 가장 최근 'YY년_로우' → 없으면 None"""
+    if ROW_SHEET in sheets:
+        return ROW_SHEET
+    years = [(int(m.group(1)), s) for s in sheets if (m := ROW_SHEET_YEAR.match(str(s)))]
+    return max(years)[1] if years else None
+
+
 # 원천 컬럼 → 백업 키
 ROW_DIMS = {
     '구분_광고유형': 'adtype',
@@ -250,7 +264,7 @@ def source_kind(path: Path) -> str:
         header = list(pd.read_pickle(path).columns) if ext == 'pkl' else sniff_csv(path)[2]
         header = [str(h).strip() for h in header]
         return 'site' if ROW_DATE not in header and '날짜' in header and '보고_캠페인' in header else 'row'
-    return 'site' if ROW_SHEET not in sheets and SITE_SHEET in sheets else 'row'
+    return 'site' if row_sheet(sheets) is None and SITE_SHEET in sheets else 'row'
 
 
 def _label(kind):
@@ -279,8 +293,12 @@ def iter_xlsb(path: Path, kind: str = 'row'):
     mapper = site_canon if kind == 'site' else canon
     rows, idx = [], None
     with open_workbook(str(path)) as wb:
+        if kind != 'site':
+            sheet = row_sheet(wb.sheets) or sheet
         if sheet not in wb.sheets:
-            raise ValueError(f'{tag} {path.name} 에 "{sheet}" 시트가 없습니다. 시트: {wb.sheets}')
+            raise ValueError(f'{tag} {path.name} 에 "{sheet}" 시트가 없습니다 ("YY년_로우" 시트도 없음). 시트: {wb.sheets}')
+        if sheet != _label(kind)[1]:
+            log(f'{tag} {path.name}: "{sheet}" 시트를 읽습니다')
         with wb.get_sheet(sheet) as sh:
             for n, r in enumerate(sh.rows()):
                 vals = [c.v for c in r]
@@ -314,6 +332,8 @@ def iter_raw(path: Path, kind: str | None = None):
         yield _norm(pd.read_pickle(path), path.name, kind)
     elif ext == 'xlsx':
         xl = pd.ExcelFile(path, engine='openpyxl')
+        if kind != 'site':
+            sheet = row_sheet(xl.sheet_names) or sheet
         yield _norm(xl.parse(sheet if sheet in xl.sheet_names else xl.sheet_names[0], dtype=str), path.name, kind)
     else:
         enc, sep, header, errors = sniff_csv(path)
