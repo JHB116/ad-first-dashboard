@@ -11,7 +11,7 @@
 로우와 리포트를 같이 넣으면 ..._사이트검색포함.json.gz) → 대시보드에 끌어다 놓으면 저장된 데이터에 날짜 단위로 합쳐진다.
 Streamlit 화면의 '원천 파일 올리기'도 같은 함수(build)를 쓴다.
 
-- 로우 원천: 시트 '로우'(첫 행 헤더). 없으면 가장 최근 'YY년_로우'(예: 26년_로우) 시트. 일일보고서 xlsb 전체든, 로우 시트만 뽑은 파일이든, csv 든 같다.
+- 로우 원천: 시트 '로우'(첫 행 헤더). 없으면 'YY년_로우'(예: 26년_로우 · 25년_로우) 시트 전부. 일일보고서 xlsb 전체든, 로우 시트만 뽑은 파일이든, csv 든 같다.
 - 같은 날짜가 여러 파일에 있으면 뒤(수정시각이 늦은) 파일 값을 쓴다. 기존 백업보다 새 파일이 우선.
 - 읽은 결과는 data/cache/ 에 저장해 두고, 원본이 바뀌지 않았으면 다시 읽지 않는다(예: 2024년 csv 는 처음 한 번만).
 - 집계 규칙은 docs/METRICS.md 와 같다. 바꾸면 문서와 tests/ 도 함께 고친다.
@@ -37,22 +37,34 @@ CACHE_DIR = ROOT / 'data' / 'cache'
 OUT_DIR = ROOT / 'backup'
 
 FORMAT = 'ad-new-dashboard-backup'
-BUILD_VERSION = '2026-11-26 로우 시트 연도 분리(26년_로우) · 2026-11-13 부서명 차원 · 2026-10-23b 사이트검색 백업 이름 구분 · 사이트검색 리포트 · 비회원UV(회원UV 계산)'   # 빌드 로그 첫 줄 — PC 의 build_data.py 가 최신인지 확인용
+BUILD_VERSION = '2026-12-17 YY년_로우 시트 전부 읽기 · 2026-11-26 로우 시트 연도 분리(26년_로우) · 2026-11-13 부서명 차원 · 2026-10-23b 사이트검색 백업 이름 구분 · 사이트검색 리포트 · 비회원UV(회원UV 계산)'   # 빌드 로그 첫 줄 — PC 의 build_data.py 가 최신인지 확인용
 VERSION = 1
 
 # ── 1-A. 로우 시트 ─────────────────────────────────────────────────────
 ROW_SHEET = '로우'
 # 2026-11 부터 일일보고서가 로우를 연도별 시트('26년_로우' · '25년_로우')로 나눈다.
-# '로우' 시트가 없으면 가장 최근 연도 시트만 읽는다 (지난 연도 날짜는 기존 백업에 남아 있다)
+# '로우' 시트가 없으면 'YY년_로우' 시트를 전부(오래된 연도부터) 읽는다 — 일일보고서 하나로 지난 연도까지 백업에 담긴다.
+# 연도 시트는 그 연도 날짜만 쓴다 (다른 연도 날짜가 섞여 있어도 두 번 더하지 않게)
 ROW_SHEET_YEAR = re.compile(r'^\s*(\d{2})년_로우\s*$')
 
 
-def row_sheet(sheets) -> str | None:
-    """시트 목록에서 읽을 로우 시트 이름: '로우' → 없으면 가장 최근 'YY년_로우' → 없으면 None"""
+def row_sheets(sheets) -> list[tuple[str, int | None]]:
+    """시트 목록에서 읽을 로우 시트: [('로우', None)] → 없으면 [('25년_로우', 2025), ('26년_로우', 2026), …] → 없으면 []"""
     if ROW_SHEET in sheets:
-        return ROW_SHEET
-    years = [(int(m.group(1)), s) for s in sheets if (m := ROW_SHEET_YEAR.match(str(s)))]
-    return max(years)[1] if years else None
+        return [(ROW_SHEET, None)]
+    years = sorted((int(m.group(1)), str(s)) for s in sheets if (m := ROW_SHEET_YEAR.match(str(s))))
+    return [(s, 2000 + y) for y, s in years]
+
+
+def only_year(df: pd.DataFrame, year: int | None, label: str) -> pd.DataFrame:
+    """연도 시트 덩어리에서 그 연도 날짜 행만 (날짜를 못 읽는 행은 남겨 두고 prep_row 가 처리)"""
+    if year is None or not len(df):
+        return df
+    d = excel_serial_to_date(df[ROW_DATE])
+    other = d.notna() & (d.dt.year != year)
+    if other.any():
+        log(f'  ! {label}: {year}년이 아닌 날짜 {int(other.sum()):,}행 제외')
+    return df[~other.to_numpy()]
 
 
 # 원천 컬럼 → 백업 키
@@ -264,7 +276,7 @@ def source_kind(path: Path) -> str:
         header = list(pd.read_pickle(path).columns) if ext == 'pkl' else sniff_csv(path)[2]
         header = [str(h).strip() for h in header]
         return 'site' if ROW_DATE not in header and '날짜' in header and '보고_캠페인' in header else 'row'
-    return 'site' if row_sheet(sheets) is None and SITE_SHEET in sheets else 'row'
+    return 'site' if not row_sheets(sheets) and SITE_SHEET in sheets else 'row'
 
 
 def _label(kind):
@@ -291,32 +303,33 @@ def iter_xlsb(path: Path, kind: str = 'row'):
 
     tag, sheet, dcol = _label(kind)
     mapper = site_canon if kind == 'site' else canon
-    rows, idx = [], None
     with open_workbook(str(path)) as wb:
-        if kind != 'site':
-            sheet = row_sheet(wb.sheets) or sheet
-        if sheet not in wb.sheets:
+        targets = (row_sheets(wb.sheets) if kind != 'site' else []) or [(sheet, None)]
+        if targets[0][0] not in wb.sheets:
             raise ValueError(f'{tag} {path.name} 에 "{sheet}" 시트가 없습니다 ("YY년_로우" 시트도 없음). 시트: {wb.sheets}')
-        if sheet != _label(kind)[1]:
-            log(f'{tag} {path.name}: "{sheet}" 시트를 읽습니다')
-        with wb.get_sheet(sheet) as sh:
-            for n, r in enumerate(sh.rows()):
-                vals = [c.v for c in r]
-                if idx is None:
-                    header = [mapper(v) for v in vals]
-                    if ROW_DATE not in header and '구분_기간' in header:
-                        header[header.index('구분_기간')] = ROW_DATE
-                    if ROW_DATE not in header:
-                        raise ValueError(f'{tag} {path.name}: 첫 행에 "{dcol}" 컬럼이 없습니다 ({sheet} 시트 형식인지 확인)')
-                    idx = [header.index(c) if c in header else None for c in WANT]
-                    continue
-                rows.append(tuple(vals[i] if i is not None and i < len(vals) else None for i in idx))
-                if len(rows) >= CHUNK:
-                    log(f'  … {n:,}행')
-                    yield pd.DataFrame(rows, columns=WANT)
-                    rows = []
-    if rows or idx is None:
-        yield pd.DataFrame(rows, columns=WANT)
+        if targets[0][0] != _label(kind)[1]:
+            log(f'{tag} {path.name}: {" · ".join(t for t, _ in targets)} 시트를 읽습니다')
+        for sheet, year in targets:
+            label = f'{path.name} {sheet}'
+            rows, idx = [], None
+            with wb.get_sheet(sheet) as sh:
+                for n, r in enumerate(sh.rows()):
+                    vals = [c.v for c in r]
+                    if idx is None:
+                        header = [mapper(v) for v in vals]
+                        if ROW_DATE not in header and '구분_기간' in header:
+                            header[header.index('구분_기간')] = ROW_DATE
+                        if ROW_DATE not in header:
+                            raise ValueError(f'{tag} {path.name}: {sheet} 시트 첫 행에 "{dcol}" 컬럼이 없습니다 ({sheet} 시트 형식인지 확인)')
+                        idx = [header.index(c) if c in header else None for c in WANT]
+                        continue
+                    rows.append(tuple(vals[i] if i is not None and i < len(vals) else None for i in idx))
+                    if len(rows) >= CHUNK:
+                        log(f'  … {sheet} {n:,}행')
+                        yield only_year(pd.DataFrame(rows, columns=WANT), year, label)
+                        rows = []
+            if rows or idx is None:
+                yield only_year(pd.DataFrame(rows, columns=WANT), year, label)
 
 
 def iter_raw(path: Path, kind: str | None = None):
@@ -332,9 +345,11 @@ def iter_raw(path: Path, kind: str | None = None):
         yield _norm(pd.read_pickle(path), path.name, kind)
     elif ext == 'xlsx':
         xl = pd.ExcelFile(path, engine='openpyxl')
-        if kind != 'site':
-            sheet = row_sheet(xl.sheet_names) or sheet
-        yield _norm(xl.parse(sheet if sheet in xl.sheet_names else xl.sheet_names[0], dtype=str), path.name, kind)
+        targets = (row_sheets(xl.sheet_names) if kind != 'site' else []) or [(sheet if sheet in xl.sheet_names else xl.sheet_names[0], None)]
+        if len(targets) > 1 or targets[0][1] is not None:
+            log(f'{tag} {path.name}: {" · ".join(t for t, _ in targets)} 시트를 읽습니다')
+        for sh, year in targets:
+            yield only_year(_norm(xl.parse(sh, dtype=str), path.name, kind), year, f'{path.name} {sh}')
     else:
         enc, sep, header, errors = sniff_csv(path)
         use = [c for c in header if mapper(c) in WANT or mapper(c) == '구분_기간']   # 필요한 컬럼만 읽는다

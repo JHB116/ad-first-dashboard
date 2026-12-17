@@ -338,16 +338,19 @@ def test_file_format_by_content(tmp_path):
 
 
 def test_row_sheet_by_year(tmp_path):
-    """'로우' 시트가 없으면 가장 최근 'YY년_로우' 시트만 읽는다 (2026-11 일일보고서 형식)"""
-    assert bd.row_sheet(['요약', '로우', '26년_로우']) == '로우'
-    assert bd.row_sheet(['요약', '26년_로우', '25년_로우', '히스토리']) == '26년_로우'
-    assert bd.row_sheet(['요약', '25년_로우', '27년_로우', '26년_로우']) == '27년_로우'
-    assert bd.row_sheet(['요약', '숨김_AF코드성과']) is None
+    """'로우' 시트가 없으면 'YY년_로우' 시트를 전부(오래된 연도부터) 읽고, 연도 시트는 그 연도 날짜만 쓴다"""
+    assert bd.row_sheets(['요약', '로우', '26년_로우']) == [('로우', None)]
+    assert bd.row_sheets(['요약', '26년_로우', '25년_로우', '히스토리']) == [('25년_로우', 2025), ('26년_로우', 2026)]
+    assert bd.row_sheets(['요약', '25년_로우', '27년_로우', '26년_로우']) == [('25년_로우', 2025), ('26년_로우', 2026), ('27년_로우', 2027)]
+    assert bd.row_sheets(['요약', '숨김_AF코드성과']) == []
     f = tmp_path / '일보고서.xlsx'
     with pd.ExcelWriter(f) as w:
         pd.DataFrame({'요약': [1]}).to_excel(w, sheet_name='요약', index=False)
         pd.DataFrame({'기간_일자': ['2026-01-01'], '지표_광고비': [7]}).to_excel(w, sheet_name='26년_로우', index=False)
-        pd.DataFrame({'기간_일자': ['2025-01-01'], '지표_광고비': [9]}).to_excel(w, sheet_name='25년_로우', index=False)
+        pd.DataFrame({'기간_일자': ['2025-01-01', '2026-01-01'], '지표_광고비': [9, 5]}).to_excel(w, sheet_name='25년_로우', index=False)
     assert bd.source_kind(f) == 'row'
     df = pd.concat(list(bd.iter_raw(f)))
-    assert list(df['기간_일자'].astype(str)) == ['2026-01-01']
+    assert list(df['기간_일자'].astype(str)) == ['2025-01-01', '2026-01-01']   # 25년 시트의 2026 날짜는 빼고 26년 시트 값
+    assert list(df['지표_광고비'].astype(str)) == ['9', '7']
+    payload = bd.build([f], use_cache=False)
+    assert (payload['source']['row']['from'], payload['source']['row']['to']) == ('2025-01-01', '2026-01-01')
