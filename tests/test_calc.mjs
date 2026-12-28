@@ -257,3 +257,36 @@ test('순결제 ROAS = 순결제거래액 합 ÷ 광고비 합 · 예전 백업(
   assert.equal(C.value(C.METRIC.roas, C.sumIdx(t0, oct.idx, C.METRIC.roas.base), 4, 'avg'), null);
   assert.ok(C.value(C.METRIC.cost, C.sumIdx(t0, oct.idx, ['cost']), 4, 'avg') > 0);
 });
+
+// ── 추이(보정) ─────────────────────────────────────────────────────
+// 25년 하루 100, 26년 1~6월 90(-10%), 7~8월 60(-40%), 9월부터 66
+function shockSeries() {
+  const n = R.dates.length, o = Object.fromEntries(C.ROW_METS.map(m => [m, new Float64Array(n).fill(100)]));
+  R.dates.forEach((d, i) => { o.fp[i] = d < '2026' ? 100 : d < '2026-07' ? 90 : d < '2026-09' ? 60 : 66; });
+  return o;
+}
+test('보정 계수: 7~8월 전년비 · 쿠폰 전 추세 제외 · 나빠진 쪽만 · 광고비 제외', () => {
+  const s = shockSeries(), M = C.METRIC, k = (m, b) => C.shockFactor(R, M[m], s, 2025, b).k;
+  near(k('fp'), 0.6, 1e-9); near(k('fp', 'trend'), 0.6 / 0.9, 1e-9);
+  near(k('fcpa'), 1 / 0.6, 1e-9);                      // CPA 는 오른 만큼 비교 값을 올린다
+  assert.equal(k('fpa'), 1);                           // 객단가는 올랐으니 보정 없음
+  s.cost = s.fp; assert.equal(k('cost'), 1);
+  assert.equal(C.shockFactor(R, M.fp, s, 2024).k, null);   // 비교 연도 데이터 없음
+  near(C.shockFactor(R, M.fp, s, 2026).k, 0.6, 1e-9);      // 27년 실적 vs 26년 상반기 → 25년 대비 비율
+});
+test('보정 값: 7~8월 전년비 = 0%, 9월은 그 수준 대비, 쿠폰 전 날짜는 그대로', () => {
+  const s = shockSeries(), m = C.METRIC.fp, ps = C.periods(R, 'month');
+  const vs = key => {
+    const p = ps.find(x => x.key === key), prev = C.compareIdx(R, p, 'month', 'yoy'), adj = C.shockIdx(R, prev, () => p.start);
+    const ref = C.shockValue(R, m, s, prev, adj, 'avg', y => C.shockFactor(R, m, s, y).k);
+    return C.pct(C.value(m, C.sumIdx(s, p.idx, m.base), p.idx.length, 'avg'), ref);
+  };
+  near(vs('2026-07'), 0, 1e-9); near(vs('2026-08'), 0, 1e-9); near(vs('2026-09'), 10, 1e-9); near(vs('2026-06'), -10, 1e-9);
+  // 7/1 이 낀 주: 6/29 · 30 과 짝인 이틀은 그대로, 나머지 5일만 보정
+  const w = C.periods(R, 'week').find(x => x.key === '2026-06-29'), prev = C.compareIdx(R, w, 'week', 'yoy');
+  const adj = C.shockIdx(R, prev, n => n + 364);
+  assert.equal(adj.length, 5);
+  near(C.shockValue(R, m, s, prev, adj, 'avg', () => 0.6), (2 * 100 + 5 * 60) / 7, 1e-9);
+  assert.equal(C.shockValue(R, m, s, prev, adj, 'avg', () => null), null);
+  assert.equal(C.shockIdx(R, w.idx, n => n).length, 0);
+});

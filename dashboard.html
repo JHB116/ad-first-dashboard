@@ -212,6 +212,7 @@ table.tg tbody th{font-weight:500;color:var(--ink);border-bottom:1px solid var(-
 table.tg tbody th .sw{margin-right:6px;vertical-align:-1px}
 table.tg tr.top th.stick{font-weight:650}
 table.tg td.pv{color:var(--muted)}
+table.tg td.adj{text-decoration:underline dotted;text-underline-offset:3px}   /* 추이(보정): 보정한 비교 값 */
 table.tg tr.r-cur td,table.tg tr.r-cur th,table.tg tr.r-prev td,table.tg tr.r-prev th{border-bottom-color:transparent}
 table.tg tr.r-prev th.s2,table.tg tr.r-yoy th.s2{color:var(--muted);font-weight:400}
 table.tg tbody tr:nth-child(even) td{background-image:none}
@@ -311,6 +312,7 @@ body.dragging .drop-empty,body.dragging main{outline:3px dashed var(--c1);outlin
       <div class="brand"><h1>광고 신규 실적</h1><span class="asof" id="asof"></span></div>
       <nav class="menu" aria-label="화면">
         <button data-page="trend">추이</button>
+        <button data-page="trendAdj" title="26년 7~8월에 빠진 만큼을 새 기본으로 보고 전년 · 전전년과 비교">추이(보정)</button>
         <button data-page="drill">드릴다운</button>
         <button data-page="diag">첫구매 진단</button>
       </nav>
@@ -387,7 +389,7 @@ const DIM_NAME = { t: '광고유형', ch: '채널', md: '매체', src: '비용�
 const RANGES = { month: [['all', '전체'], [13, '13개월'], [25, '25개월']], week: [[8, '8주'], [13, '13주'], [26, '26주'], [53, '53주']], day: [[14, '14일'], [30, '30일'], [60, '60일'], [90, '90일']] };
 const STORE_KEY = 'ad-new-dashboard-v1';
 const DEF = {
-  page: 'trend', grain: 'month', mode: 'avg', cmp: 'yoy', view: 'split', viewV: 4, custom: { c0: '', c1: '', p0: '', p1: '' }, trType: '합계', trMetric: 'fp', trScale: 'own', yearHide: [], at: '', range: { month: 'all', week: 26, day: 60 },
+  page: 'trend', grain: 'month', mode: 'avg', cmp: 'yoy', view: 'split', viewV: 4, custom: { c0: '', c1: '', p0: '', p1: '' }, trType: '합계', trMetric: 'fp', trScale: 'own', adjBasis: 'yoy', yearHide: [], at: '', range: { month: 'all', week: 26, day: 60 },
   types: null, srcs: null, hidden: {}, filtOpen: false, layout: 'stack',
   drill: { type: '', dims: ['md', 'src', 'camp', 'sub'], open: [], sel: '', q: '', hideSmall: true, sort: 'default' },
   diag: { b0: '2026-07-01', b1: '', r0: '', r1: '', refY: 2025, mets: ['fpr', 'nrev'], compMet: 'fpr', dims: ['t', 'md', 'bp', 'camp'], open: [], sort: 'default', compType: '브랜드검색광고', compDim: 'bp' },
@@ -674,6 +676,7 @@ const YEAR_STYLE = [  // [y0-2, y0-1, y0]
 ];
 const CUSTOM_STYLE = [{ color: 'var(--y1)', dash: '6 4', w: 2 }, { color: 'var(--c1)', dash: '', w: 2.4 }];
 // '선택' 비교: 실적기간 k번째 날 ↔ 비교기간 k번째 날. 월별 = 실적기간의 달력 월로, 주별 = 7일씩, 일별 = 하루씩 묶는다
+const customToCur = cu => n => Math.min(n - C.dnum(cu.p0) + C.dnum(cu.c0), C.dnum(cu.c1));   // 비교기간 날짜 → 짝이 되는 실적기간 날짜
 function customSlots(at) {
   const cu = customRange(at), d = x => C.dnum(x);
   const nc = d(cu.c1) - d(cu.c0) + 1, np = d(cu.p1) - d(cu.p0) + 1, n = Math.max(nc, np);
@@ -691,7 +694,7 @@ function customSlots(at) {
     const label = S.grain === 'month' ? `${String(x).slice(2, 4)}.${x.slice(5, 7)}` : S.grain === 'week' ? `${md(d(cu.c0) + a)}~` : (a < nc ? md(d(cu.c0) + a) : `+${a + 1}일`);
     const sub = S.grain === 'day' ? '' : `${Math.min(b, nc) - a > 0 ? Math.min(b, nc) - a : 0}일`;
     slots.push({ label, sub, idx: { p: pick(cu.p0, np, a, b), c: pick(cu.c0, nc, a, b) },
-                 tips: { p: span(cu.p0, np, a, b), c: span(cu.c0, nc, a, b) }, dn: a < nc ? [d(cu.c0) + a, d(cu.c0) + Math.min(b, nc) - 1] : null });
+                 tips: { p: span(cu.p0, np, a, b), c: span(cu.c0, nc, a, b) }, toCur: { p: customToCur(cu) }, dn: a < nc ? [d(cu.c0) + a, d(cu.c0) + Math.min(b, nc) - 1] : null });
   });
   const marks = [];
   for (const ev of C.EVENTS) { const n0 = C.dnum(ev.date), i = slots.findIndex(s => s.dn && n0 >= s.dn[0] && n0 <= s.dn[1]); if (i >= 0) marks.push({ i, label: ev.label, date: ev.date }); }
@@ -711,24 +714,26 @@ function yearSlots() {
     slots = [];
     for (let m = 1; m <= 12; m++) {
       const mm = String(m).padStart(2, '0'), p = byKey.get(`${y0}-${mm}`);
-      const nd = p && p.partial ? p.lastN - p.start + 1 : null, idx = {}, tips = {};
+      const nd = p && p.partial ? p.lastN - p.start + 1 : null, idx = {}, tips = {}, toCur = {}, s0 = C.dnum(`${y0}-${mm}-01`);
       for (const y of years) {
         const q = y === y0 ? p : byKey.get(`${y}-${mm}`);
         idx[y] = !q ? [] : (y === y0 || !nd ? q.idx : q.idx.filter(i => R.dn[i] - q.start < nd));
         tips[y] = `${String(y).slice(2)}.${mm}${nd ? ` (1~${nd}일)` : ''}`;
+        toCur[y] = () => s0;
       }
-      slots.push({ label: `${m}월`, sub: nd ? `~${nd}일` : '', idx, tips, p });
+      slots.push({ label: `${m}월`, sub: nd ? `~${nd}일` : '', idx, tips, toCur, p });
     }
     focus = at.m - 1;
   } else {
     slots = shown(ps).map(p => {
-      const dns = p.partial || S.grain === 'day' ? p.idx.map(i => R.dn[i]) : rng(p.start, p.end), idx = {}, tips = {};
+      const dns = p.partial || S.grain === 'day' ? p.idx.map(i => R.dn[i]) : rng(p.start, p.end), idx = {}, tips = {}, toCur = {};
       for (const y of years) {
         const k = y0 - y, sd = dns.map(n => n - 364 * k);
         idx[y] = k ? fromDn(sd) : p.idx;
         tips[y] = k ? span(sd) : curTip(p);
+        toCur[y] = n => n + 364 * k;
       }
-      return { label: p.short, sub: trendSub(p), idx, tips, p };
+      return { label: p.short, sub: trendSub(p), idx, tips, toCur, p };
     });
     focus = slots.length - 1;
   }
@@ -741,10 +746,53 @@ function yearSlots() {
   return { keys: years, names, styles: YEAR_STYLE, cmps: [{ j: 1, label: '전년비' }, { j: 0, label: '전전년비' }], years, y0, slots, focus, marks, at };
 }
 
-function renderTrend(main) {
+// 추이(보정) — 추이와 같은 화면. 26년 7월 이후 실적의 비교 값(전년 · 전전년 · 전기)만 26년 7~8월에 빠진 비율로 낮춘다 (산식 calc.js shock*)
+const isTrend = () => S.page === 'trend' || S.page === 'trendAdj';
+const SHOCK_N = '26년 7~8월';
+function adjuster(TS) {
+  const basis = S.adjBasis === 'trend' ? 'trend' : 'yoy', memo = new Map();
+  const factor = (m, t, y) => { const k = `${m.k}|${t}|${y}`; if (!memo.has(k)) memo.set(k, C.shockFactor(R, m, TS[t], y, basis)); return memo.get(k); };
+  return { basis, factor, val: (m, t, idx, adj) => (adj.length ? C.shockValue(R, m, TS[t], idx, adj, S.mode, y => factor(m, t, y).k) : periodVal(m, TS[t], idx)) };
+}
+// 요약 비교(전년 · 전기 · 선택)의 비교 날짜 → 짝이 되는 실적 날짜
+function cmpToCur(at) {
+  if (S.cmp === 'custom') return customToCur(customRange(at));
+  if (S.grain === 'month') return () => at.start;
+  const sh = S.cmp === 'yoy' ? 364 : S.grain === 'week' ? 7 : 1;
+  return n => n + sh;
+}
+// 보정 기준 표 — 화면에 보이는 지표 · 유형마다 26년 7~8월에 얼마나 빠졌는지와 곱하는 계수
+function adjSection(A, cards, split, metN, whoN) {
+  const ys = [C.SHOCK.year - 1, C.SHOCK.year - 2], yy = y => String(y).slice(2) + '년', tr = A.basis === 'trend';
+  const pc = (v, lb) => { const d = fmtD(v, v == null ? null : 1, lb); return `<td class="${d.c}">${d.t}</td>`; };
+  const kc = q => `<td class="now">${q.k == null ? '–' : q.fixed ? '보정 안 함' : q.k === 1 ? '1.00 (빠지지 않음)' : '× ' + q.k.toFixed(2)}</td>`;
+  return `<section id="adjSec"><div class="sec-h"><h2>보정 기준 · ${SHOCK_N}에 빠진 만큼</h2><span class="desc">${esc(split ? metN + ' · 광고유형별' : whoN + ' · 지표별')} · 일평균끼리 · 계수를 곱한 비교 연도 값이 새 기본선</span>
+    <div class="tools"><button class="btn" data-csv-for="adjTbl" data-name="추이보정_기준">CSV</button></div></div>
+    <div class="card tbl-wrap"><table class="grid tg" id="adjTbl"><thead>
+      <tr><th class="stick s1" rowspan="2">구분</th>${ys.map((y, i) => `<th class="band${i ? ' bk' : ''}" colspan="${tr ? 3 : 2}">${yy(y)} 대비</th>`).join('')}</tr>
+      <tr class="h2">${ys.map((y, i) => `<th class="${i ? 'bk' : ''}">7~8월 증감</th>${tr ? '<th>1~6월 증감</th>' : ''}<th>${yy(y)} 값에 곱하는 계수</th>`).join('')}</tr></thead><tbody>
+      ${cards.map(c => `<tr><th class="stick s1">${split ? esc(c.t) : esc(c.m.n)}</th>${ys.map(y => { const q = A.factor(c.m, c.t, y); return pc(q.yoy, c.m.lowerBetter) + (tr ? pc(q.pre, c.m.lowerBetter) : '') + kc(q); }).join('')}</tr>`).join('')}
+    </tbody></table></div></section>`;
+}
+function notesAdj() {
+  return `<section><div class="sec-h"><h2>보정 읽는 법</h2></div><div class="card pad"><ul class="notes">
+    <li>26년 실적은 그대로 두고, <b>26년 7월 1일 이후 실적과 비교하는 쿠폰 전 값</b>(전년 · 전전년 · 전기)에만 계수를 곱함 — 표의 점선 밑줄이 보정한 값. 26년 6월까지는 추이와 같음</li>
+    <li>기준 '7~8월 전년비'일 때 <b>전년비(보정) 0% = ${SHOCK_N} 수준(전년 대비) 그대로</b>, + = 그 수준보다 회복 · 개선, △ = ${SHOCK_N}보다 더 빠짐. '유지 · 회복'이 쿠폰 전 수준을 되찾았다는 뜻은 아님(원래 전년비는 타일의 '보정 전')</li>
+    <li>기준 '7~8월 전년비' = 7~8월 증감 전부를 기본으로 봄 · '쿠폰 전 추세 제외' = 7~8월 증감에서 1~6월에 이미 있던 증감을 빼고 추가로 빠진 몫만 기본으로 봄(0% = 쿠폰 뒤 하락분을 빼면 전년과 같은 수준)</li>
+    <li>계수는 지표 · 광고유형 · 비교 연도마다 따로 계산 — 광고유형별 보정 값의 합은 합계와, 첫구매거래액 ÷ 첫구매객수 같은 계산은 비율 지표와 정확히 맞지 않을 수 있음</li>
+    <li>나빠진 지표만 보정(CPA 는 오른 만큼). 7~8월에 좋아진 지표와 광고비는 원래 값 그대로</li>
+    <li>7~8월 하락에는 쿠폰 외 요인(광고비 증감 · 테스트 캠페인 · 시즌)도 섞여 있음 — '지표별' 보기의 보정 기준 표에서 광고비 증감을 함께 볼 것</li>
+  </ul></div></section>`;
+}
+function renderTrend(main, adjOn = false) {
   const TS = typeSeries(), types = selTypes(), split = S.view === 'split';
   const Y = yearSlots(), { keys, names, styles, cmps, slots, focus, at } = Y, B = keys.length - 1;
-  const yName = y => names[y];
+  const A = adjOn ? adjuster(TS) : null, none = [];
+  const adjOf = (s, y) => (A && s.toCur && s.toCur[y] ? C.shockIdx(R, s.idx[y], s.toCur[y]) : none);
+  slots.forEach(s => { s.adj = Object.fromEntries(keys.map(y => [y, adjOf(s, y)])); });
+  const pv = (m, t, idx, adj) => (A ? A.val(m, t, idx, adj) : periodVal(m, TS[t], idx));
+  const adjY = new Set(keys.filter(y => slots.some(s => s.adj[y].length)));   // 보정이 들어간 비교 계열
+  const yName = y => names[y] + (adjY.has(y) ? '(보정)' : '');
   const unitS = m => C.unit(m.kind, S.mode), modeN = S.mode === 'avg' ? '일평균' : '누계';
   const grainN = { month: '월별', week: '주별', day: '일별' }[S.grain];
   const tName = t => t === C.TOTAL ? '합계' : t;
@@ -753,14 +801,18 @@ function renderTrend(main) {
   const filt = filterSummary();
   // 카드(그래프) 목록: 지표별 = 한 유형 × 지표 8개 · 유형별 = 한 지표 × (합계 + 유형)
   const cards = split ? [C.TOTAL, ...types].map(t => ({ t, m: met })) : C.METRICS.map(m => ({ t: S.trType, m }));
-  const vals = c => keys.map(y => slots.map(s => periodVal(c.m, TS[c.t], s.idx[y])));
+  const vals = c => keys.map(y => slots.map(s => pv(c.m, c.t, s.idx[y], s.adj[y])));
   cards.forEach(c => { c.v = vals(c); });
 
   // 실적 요약 — 지표별은 고른 유형, 유형별은 합계
   const tt = split ? C.TOTAL : S.trType, T = TS[tt];
-  const X = cmpCtx(at), cmpAt = X.prev;
+  const X = cmpCtx(at), cmpAt = X.prev, xAdj = A ? C.shockIdx(R, X.prev, cmpToCur(at)) : none, xs = xAdj.length ? '(보정)' : '';
+  // 카드(지표 · 유형)마다 실제로 값이 바뀐 비교 계열에만 (보정) — 광고비 · 빠지지 않은 지표는 그대로
+  const cAdj = (c, j) => adjY.has(keys[j]) && slots.some(s => s.adj[keys[j]].some(i => A.factor(c.m, c.t, +R.dates[i].slice(0, 4)).k !== 1));
+  const cl = (q, c) => q.label + ((c ? cAdj(c, q.j) : adjY.has(keys[q.j])) ? '(보정)' : '');
+  const cName = (c, j) => names[keys[j]] + (cAdj(c, j) ? '(보정)' : '');
   const who = (tt === C.TOTAL ? (types.length === C.TYPES.length ? '전체 유형 합계' : `선택 ${types.length}개 유형 합계`) : tt) + (filt ? ' · ' + filt : '');
-  let h = `<section><div class="sec-h"><h2>실적 요약</h2><span class="desc">${X.custom ? '실적기간 ' : ''}${esc(X.curTip)}${!X.custom && at.partial ? ' 진행 중' : ''} · ${modeN} · ${esc(who)} · ${X.label}: ${esc(X.prevTip)} 대비</span></div><div class="tiles t8" id="tiles"></div></section>`;
+  let h = `<section><div class="sec-h"><h2>실적 요약</h2><span class="desc">${X.custom ? '실적기간 ' : ''}${esc(X.curTip)}${!X.custom && at.partial ? ' 진행 중' : ''} · ${modeN} · ${esc(who)} · ${X.label}${xs}: ${esc(X.prevTip)} 대비</span>${A ? `<div class="tools"><span class="hint">보정 기준</span><div class="seg" role="group" aria-label="보정 기준"><button data-set="adjBasis" data-v="yoy" aria-pressed="${A.basis === 'yoy'}" title="26년 7~8월 증감 전부를 새 기본으로">7~8월 전년비</button><button data-set="adjBasis" data-v="trend" aria-pressed="${A.basis === 'trend'}" title="26년 1~6월에 이미 있던 증감은 빼고, 쿠폰 뒤 추가로 빠진 몫만 새 기본으로">쿠폰 전 추세 제외</button></div></div>` : ''}</div>${A ? `<p class="hint" style="margin:0 0 8px">${xAdj.length ? `${SHOCK_N}에 빠진 만큼을 기본으로 보고 비교 값을 보정했습니다 · 0% = ${A.basis === 'trend' ? '쿠폰 뒤 하락분을 빼면 전년과 같은 수준' : `${SHOCK_N} 수준 그대로`} · 계수는 아래 '보정 기준' 표` : `이 비교에는 보정할 값이 없습니다 — 26년 7월 1일 이후 실적을 그 전과 비교할 때만 보정합니다`}</p>` : ''}<div class="tiles t8" id="tiles"></div></section>`;
 
   const hid = new Set(S.yearHide || []);
   const lg = keys.map((y, k) => `<button type="button" class="lgb" data-yh="${B - k}" aria-pressed="${!hid.has(B - k)}" title="눌러서 그래프에 보이기 · 숨기기">${keySvg(styles[k])}${esc(Y.custom ? `${yName(y)} ${y === 'c' ? rangeTxt(Y.cu.c0, Y.cu.c1) : rangeTxt(Y.cu.p0, Y.cu.p1)}` : yName(y))}</button>`).join('');
@@ -771,9 +823,9 @@ function renderTrend(main) {
   h += `<section><div class="sec-h"><h2>${Y.custom ? '선택 기간 ' + grainN : grainN} 흐름 · ${split ? esc(met.n) + ' 광고유형별' : esc(tName(S.trType))}</h2><span class="desc">${modeN} · ${Y.custom ? `실적기간 vs 비교기간을 같은 순서의 날짜끼리 (${Y.unitN}) · 숫자는 기간 전체` : (S.grain === 'month' ? '1~12월' : '주 · 일은 364일 전 같은 요일') + ' · 음영 = 기준 기간'} · 세로 점선 = 쿠폰 정책 변경 · 오른쪽 연도를 눌러 켜고 끄기</span><div class="lg">${lg}</div></div>
     <div class="tr-pick">${pick}</div>
     <div class="charts" id="trCharts">${cards.map((c, k) => {
-      const tot = Y.custom ? [periodVal(c.m, TS[c.t], X.prev), periodVal(c.m, TS[c.t], X.cur)] : c.v.map(a => a[focus]);
+      const tot = Y.custom ? [pv(c.m, c.t, X.prev, xAdj), pv(c.m, c.t, X.cur, none)] : c.v.map(a => a[focus]);
       c.tot = tot;
-      const v = tot[B], ds = cmps.map(q => ({ ...fmtD(v, tot[q.j], c.m.lowerBetter), label: q.label }));
+      const v = tot[B], ds = cmps.map(q => ({ ...fmtD(v, tot[q.j], c.m.lowerBetter), label: cl(q, c) }));
       const title = split ? `<i class="sw" style="background:${trendColor(c.t)}"></i>${esc(tName(c.t))}` : esc(c.m.n);
       return `<div class="card cc"><div class="cc-t">${title}</div>
         <div class="cc-v"><b>${C.fmt(c.m.kind, v)}</b><small>${esc(Y.custom ? '실적기간' : (slots[focus] ? slots[focus].label : ''))} · ${unitS(c.m)}</small><span class="cc-d">${ds.map(d => `${d.label} <b class="${d.c}">${d.t}</b>`).join(' · ')}</span></div>
@@ -783,20 +835,22 @@ function renderTrend(main) {
   h += memoSection();   // 메모 — 그래프 바로 아래
   h += `<section><div class="sec-h"><h2>${Y.custom ? '선택 기간 ' + grainN : grainN} 실적 (${modeN})</h2><span class="desc">${esc(split ? met.n + ' · 합계 + 광고유형' : tName(S.trType))} · ${Y.custom ? `실적기간 ${esc(rangeTxt(Y.cu.c0, Y.cu.c1))} vs 비교기간 ${esc(rangeTxt(Y.cu.p0, Y.cu.p1))} · 맨 앞 열 = 기간 전체` : `${keys.map(yName).join(' · ')} · 전년비 = ${yName(keys[2])} vs ${yName(keys[1])} · 전전년비 = ${yName(keys[2])} vs ${yName(keys[0])}`} · 증가 +, 감소 △</span>
     <div class="tools"><div class="seg" role="group" aria-label="표 형태"><button data-set="layout" data-v="block" aria-pressed="${S.layout === 'block'}">엑셀형</button><button data-set="layout" data-v="stack" aria-pressed="${S.layout !== 'block'}">연도별 행</button></div>
-    <button class="btn" data-csv-for="trTbl" data-name="추이_${grainN}">CSV</button></div></div>
+    <button class="btn" data-csv-for="trTbl" data-name="추이${A ? '보정' : ''}_${grainN}">CSV</button></div></div>
     <div class="card tbl-wrap"><table class="grid tg" id="trTbl"></table></div></section>`;
+  if (A) h += adjSection(A, cards, split, met.n, tName(S.trType)) + notesAdj();
   h += notesTrend();
   main.innerHTML = h;
   renderMemos();
 
   $id('tiles').innerHTML = C.METRICS.map(m => {
-    const v = periodVal(m, T, X.cur), c = periodVal(m, T, cmpAt);
+    const v = periodVal(m, T, X.cur), c = pv(m, tt, cmpAt, xAdj), c0 = xs ? periodVal(m, T, cmpAt) : null;
+    const x1 = xs && c !== c0 ? xs : '', d0 = x1 ? fmtD(v, c0, m.lowerBetter) : null;   // 광고비 · 빠지지 않은 지표는 보정 표시 없음
     const d1 = fmtD(v, c, m.lowerBetter);
     const tf = x => C.fmt(m.kind, x, m.kind === 'ratio' && x != null && Math.abs(x) < 0.01 ? { dp: 2 } : {});   // 1% 미만 비율은 소수 2자리
     return `<div class="tile${HL_METS.has(m.k) ? ' hl' : ''}"><div class="t-l">${m.n}</div><div class="t-d">${esc(m.d || '')}</div>
       <div class="t-v">${tf(v)}${v != null && m.kind !== 'ratio' ? `<small>${unitS(m)}</small>` : ''}</div>
-      <div class="t-r"><span>${X.label}</span><b class="${d1.c}">${d1.t}</b></div>
-      <div class="t-r"><span>${X.name}</span><span>${tf(c)}</span></div></div>`;
+      <div class="t-r"><span>${X.label}${x1}</span><b class="${d1.c}">${d1.t}</b></div>
+      <div class="t-r"><span>${X.name}${x1}</span><span>${tf(c)}</span></div>${d0 ? `<div class="t-r"><span>보정 전</span><span>${d0.t}</span></div>` : xs ? '<div class="t-r"><span>보정 없음</span></div>' : ''}</div>`;
   }).join('');
 
   // 같은 눈금: 모든 카드의 값 범위를 합쳐 하나로
@@ -807,8 +861,8 @@ function renderTrend(main) {
   }
   const labels = slots.map(s => s.label);
   cards.forEach((c, k) => yearChart($id('trc-' + k), {
-    m: c.m, labels, focus, marks: Y.marks, yr: c.t === C.TOTAL ? null : yr, unit: unitS(c.m), cmps,
-    lines: keys.map((y, j) => ({ name: yName(y), ...styles[j], off: hid.has(B - j), vals: c.v[j], tips: slots.map(s => s.tips[y]) })),
+    m: c.m, labels, focus, marks: Y.marks, yr: c.t === C.TOTAL ? null : yr, unit: unitS(c.m), cmps: cmps.map(q => ({ ...q, label: cl(q, c) })),
+    lines: keys.map((y, j) => ({ name: cName(c, j), ...styles[j], off: hid.has(B - j), vals: c.v[j], tips: slots.map(s => s.tips[y]) })),
   }));
 
   // 실적 표 — 선택 비교면 맨 앞에 '기간 전체' 열
@@ -821,16 +875,17 @@ function renderTrend(main) {
   const head = (s, k, extra = '') => `<th class="p${k === tf ? ' now' : ''}${extra}">${esc(s.label)}${s.sub ? `<small>${esc(s.sub)}</small>` : ''}</th>`;
   const cell = (t, k, cls = '') => `<td class="${[cls, k === tf ? 'now' : ''].filter(Boolean).join(' ')}">${t}</td>`;
   const f = (m, v) => C.fmt(m.kind, v, { fixed: 1 });
+  const aCls = (c, j, k) => (cAdj(c, j) && (tcols[k].all ? xAdj.length && j < B : tcols[k].adj[keys[j]].length) ? ' adj' : '');
   const dCell = (c, V, k, j, cls = '') => { const d = fmtD(V[B][k], V[j][k], c.m.lowerBetter); return cell(d.t, k, [d.c, cls].filter(Boolean).join(' ')); };
   const gName = c => split ? `<i class="sw" style="background:${trendColor(c.t)}"></i>${esc(tName(c.t))}` : esc(c.m.n);
   let t = '<thead>';
   if (block) {
-    t += `<tr><th class="stick s1" rowspan="2">구분</th>${order.map((j, b) => `<th class="band${b ? ' bk' : ''}" colspan="${n}">${esc(yName(keys[j]))}</th>`).join('')}${tcmps.map(q => `<th class="band bk" colspan="${n}">${q.label}</th>`).join('')}</tr>`;
+    t += `<tr><th class="stick s1" rowspan="2">구분</th>${order.map((j, b) => `<th class="band${b ? ' bk' : ''}" colspan="${n}">${esc(yName(keys[j]))}</th>`).join('')}${tcmps.map(q => `<th class="band bk" colspan="${n}">${cl(q)}</th>`).join('')}</tr>`;
     t += `<tr class="h2">${[...order.map((_, b) => b), ...tcmps.map(() => -1)].map(b => tcols.map((s, k) => head(s, b <= 0 ? k : -9, k === 0 && b !== 0 ? ' bk' : '')).join('')).join('')}</tr></thead><tbody>`;
     for (const c of cards) {
       const V = tv(c);
       t += `<tr class="${c.t === C.TOTAL && split ? 'top' : 'ch'}"><th class="stick s1">${gName(c)}<small class="u">${unitS(c.m)}</small></th>`
-        + order.map((j, b) => V[j].map((v, k) => cell(f(c.m, v), b ? -9 : k, (b ? 'pv' : '') + (k === 0 && b ? ' bk' : ''))).join('')).join('')
+        + order.map((j, b) => V[j].map((v, k) => cell(f(c.m, v), b ? -9 : k, (b ? 'pv' : '') + (k === 0 && b ? ' bk' : '') + aCls(c, j, k))).join('')).join('')
         + tcmps.map(q => V[B].map((v, k) => dCell(c, V, k, q.j, k === 0 ? 'bk' : '')).join('')).join('') + '</tr>';
     }
   } else {
@@ -838,8 +893,8 @@ function renderTrend(main) {
     for (const c of cards) {
       const V = tv(c);
       t += `<tr class="grp"><th class="stick s1">${gName(c)}<small>${unitS(c.m)}</small></th><td colspan="${n}"></td></tr>`;
-      order.forEach((j, b) => { t += `<tr class="${b ? 'r-prev' : 'r-cur'}${!tcmps.length && b === order.length - 1 ? ' r-last' : ''}"><th class="stick s1">${keySvg(styles[j])}${esc(yName(keys[j]))}</th>${V[j].map((v, k) => cell(f(c.m, v), k, b ? 'pv' : '')).join('')}</tr>`; });
-      tcmps.forEach((q, i) => { t += `<tr class="r-yoy${i < tcmps.length - 1 ? ' r-y1' : ''}"><th class="stick s1 yl">${q.label}</th>${V[B].map((v, k) => dCell(c, V, k, q.j)).join('')}</tr>`; });
+      order.forEach((j, b) => { t += `<tr class="${b ? 'r-prev' : 'r-cur'}${!tcmps.length && b === order.length - 1 ? ' r-last' : ''}"><th class="stick s1">${keySvg(styles[j])}${esc(cName(c, j))}</th>${V[j].map((v, k) => cell(f(c.m, v), k, (b ? 'pv' : '') + aCls(c, j, k))).join('')}</tr>`; });
+      tcmps.forEach((q, i) => { t += `<tr class="r-yoy${i < tcmps.length - 1 ? ' r-y1' : ''}"><th class="stick s1 yl">${cl(q, c)}</th>${V[B].map((v, k) => dCell(c, V, k, q.j)).join('')}</tr>`; });
     }
   }
   const tbl = $id('trTbl');
@@ -995,7 +1050,7 @@ const memoHas = s => !!memoStrip(s);
 const GRAIN_N = { month: '월별', week: '주별', day: '일별' };
 const periodsOf = g => cache['p:' + g] || (cache['p:' + g] = C.periods(R, g));
 const memoSpan = (g, at) => { if (!at) return null; const p = periodsOf(g).find(x => x.key === at); return p ? [p.start, p.end] : null; };
-const memoView = (grain, at) => ({ grain, at: at || '', mode: S.mode, cmp: S.cmp === 'custom' ? 'yoy' : S.cmp, view: S.view, types: S.types ? [...S.types] : null, srcs: S.srcs ? [...S.srcs] : null });
+const memoView = (grain, at) => ({ page: S.page === 'trendAdj' ? 'trendAdj' : 'trend', grain, at: at || '', mode: S.mode, cmp: S.cmp === 'custom' ? 'yoy' : S.cmp, view: S.view, types: S.types ? [...S.types] : null, srcs: S.srcs ? [...S.srcs] : null });
 function memoLabel(v) {
   const p = v.at ? periodsOf(v.grain).find(x => x.key === v.at) : null;
   const ty = v.types ? (v.types.length <= 2 ? v.types.join('·') : `${v.types.length}개 유형`) : '전체 유형';
@@ -1011,7 +1066,7 @@ function memoMatch(v) {   // 기간이 겹치고 필터가 같으면 '이 화면
 }
 function memoGo(v) {
   if (!v) return;
-  S.page = 'trend';
+  S.page = v.page === 'trendAdj' ? 'trendAdj' : 'trend';
   if (GRAIN_N[v.grain]) S.grain = v.grain;
   S.at = v.at || '';
   if (['avg', 'sum'].includes(v.mode)) S.mode = v.mode;
@@ -1181,6 +1236,7 @@ function gemBtn(hd) {   // hd: true = 메모 위쪽, 'diag' = 첫구매 진단 �
   const g = gem();
   if (!g) return '';
   const diag = hd === 'diag';
+  if (!diag && S.page === 'trendAdj') return '';   // 메모 초안의 근거는 보정 전 비교 — 추이 화면에서만
   const tip = !g.ready ? 'Streamlit Cloud → 앱 Settings → Secrets 에 GEMINI_API_KEY 를 넣으면 쓸 수 있습니다.'
     : diag ? '지금 진단의 숫자(카드 16개의 베이스라인 · 계절요일보정 대비, 자동 리뷰의 요인 분해 · 매체별 증감)만 Gemini 에 보내 리뷰 초안을 받아 편집 칸에 넣습니다. 원천 데이터는 보내지 않습니다. 확인 · 수정 후 저장하세요.'
     : '지금 화면(실적 요약 · 광고유형별 · 흐름)의 숫자만 Gemini 에 보내 리뷰 초안을 받아 리뷰 칸에 넣습니다. 원천 데이터는 보내지 않습니다. 확인 · 수정 후 저장하세요.' + (hd ? ' (편집 중이 아니면 새 메모를 열어 넣습니다)' : '');
@@ -2180,10 +2236,10 @@ function syncBar() {
   $id('barRow').hidden = isDg; $id('barDg').hidden = !isDg;
   $id('filtRows').hidden = !S.filtOpen;
   document.querySelectorAll('[data-set]').forEach(b => b.setAttribute('aria-pressed', S[b.dataset.set] === b.dataset.v));
-  $id('viewSeg').hidden = S.page !== 'trend';
-  $id('fRange').hidden = S.page === 'trend' && S.grain === 'month';   // 유형별 추이 월별 = 늘 1~12월
+  $id('viewSeg').hidden = !isTrend();
+  $id('fRange').hidden = isTrend() && S.grain === 'month';   // 유형별 추이 월별 = 늘 1~12월
   $id('btnPop').textContent = ({ month: '월', week: '주', day: '일' })[S.grain];
-  $id('barCu').hidden = !(S.cmp === 'custom' && (S.page === 'trend' || S.page === 'drill'));
+  $id('barCu').hidden = !(S.cmp === 'custom' && (isTrend() || S.page === 'drill'));
   if (!R) return;
   const ps = plist(), ai = atIndex(ps);
   if (S.cmp === 'custom') { const cu = customRange(ps[ai]); $id('cuC0').value = cu.c0; $id('cuC1').value = cu.c1; $id('cuP0').value = cu.p0; $id('cuP1').value = cu.p1; $id('cuInfo').textContent = `실적 ${cu.cur.length}일 · 비교 ${cu.prev.length}일 (데이터가 있는 날)`; }
@@ -2207,7 +2263,7 @@ function syncBar() {
   }
 }
 let scrollKeep = null;
-const PAGES = { trend: renderTrend, drill: renderDrill, diag: renderDiag };
+const PAGES = { trend: m => renderTrend(m), trendAdj: m => renderTrend(m, true), drill: renderDrill, diag: renderDiag };
 function render(keepScroll) {
   if (!P) return showEmpty();
   if (!PAGES[S.page]) S.page = 'trend';

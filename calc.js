@@ -216,6 +216,45 @@
     return plist.map(p => value(metric, sumIdx(series, p.idx, metric.base || ROW_METS), p.idx.length, mode));
   }
 
+  // ── 추이(보정): 26년 7~8월에 빠진 만큼을 새 기본으로 ─────────────────
+  // 2026-07-01(20% 앱전용 쿠폰) 이후 실적을 그 전 날짜와 비교할 때, 비교 값에 보정 계수를 곱해 낮춘다. 실적(현재 값)은 바꾸지 않는다
+  const SHOCK = { from: '2026-07-01', b0: '2026-07-01', b1: '2026-08-31', p0: '2026-01-01', p1: '2026-06-30', year: 2026 };
+  const SHOCK_FIXED = new Set(['cost']);   // 광고비는 우리가 정하는 값이라 보정하지 않는다
+  // 보정 계수 — 지표 · 비교 연도(refYear)마다 하나. yoy = 26년 7~8월 ÷ 비교 연도 7~8월 (데이터가 두 해 모두 있는 날짜끼리)
+  //  basis 'yoy': 계수 = yoy · 'trend': yoy ÷ (26년 1~6월 ÷ 비교 연도 1~6월) — 쿠폰 전부터 있던 증감은 빼고 쿠폰 뒤 추가로 빠진 몫만
+  //  나빠진 쪽만 보정(CPA 는 오른 만큼, 그 외는 빠진 만큼) — 좋아졌으면 1. 비교할 값이 없으면 null
+  function shockFactor(ds, metric, series, refYear, basis = 'yoy') {
+    const y = refYear >= SHOCK.year ? SHOCK.year - 1 : refYear;   // 26년 상반기와 비교할 때(27년)는 전년(25년) 대비 빠진 비율
+    const ratio = (a, b) => {
+      const cur = [], ref = [];
+      for (const i of rangeIdx(ds, a, b)) {
+        const d = ds.dates[i], j = d.slice(5) === '02-29' ? null : ds.byNum.get(dnum(sameDateIn(d, y)));
+        if (j != null) { cur.push(i); ref.push(j); }
+      }
+      const c = value(metric, sumIdx(series, cur, metric.base), cur.length, 'avg'), p = value(metric, sumIdx(series, ref, metric.base), ref.length, 'avg');
+      return c == null || p == null || !(c > 0) || !(p > 0) ? null : c / p;
+    };
+    const yoy = ratio(SHOCK.b0, SHOCK.b1), pre = ratio(SHOCK.p0, SHOCK.p1);
+    if (SHOCK_FIXED.has(metric.k)) return { yoy, pre, raw: 1, k: 1, fixed: true };
+    const raw = basis === 'trend' ? (yoy != null && pre != null ? yoy / pre : null) : yoy;
+    return { yoy, pre, raw, k: raw == null ? null : metric.lowerBetter ? Math.max(1, raw) : Math.min(1, raw), fixed: false };
+  }
+  // 비교 날짜 중 보정할 것 — 비교 날짜는 쿠폰 전, 짝이 되는 실적 날짜(toCur)는 쿠폰 뒤
+  function shockIdx(ds, idx, toCur) {
+    const t = dnum(SHOCK.from);
+    return idx.filter(i => ds.dn[i] < t && toCur(ds.dn[i]) >= t);
+  }
+  // 보정한 비교 값 = 보정할 날짜의 분자(base[0])에 계수를 곱해 다시 합산. kOf(연도) = 계수, null 이면 값 없음
+  function shockValue(ds, metric, series, idx, adj, mode, kOf) {
+    const s = sumIdx(series, idx, metric.base), m = metric.base[0];
+    for (const i of adj) {
+      const k = kOf(+ds.dates[i].slice(0, 4));
+      if (k == null) return null;
+      s[m] += (k - 1) * series[m][i];
+    }
+    return value(metric, s, idx.length, mode);
+  }
+
   // ── 드릴다운 트리 ───────────────────────────────────────────────────
   // 날짜 집합 여러 개(sets[0]=현재, [1]=비교 …)에 대해 dims 순서대로 단계별 합계
   // 노드 키 = 값 인덱스를 '|' 로 이은 접두사. 노드.s[k] = k번째 집합의 합계
@@ -465,6 +504,7 @@
     TYPES, TOTAL, ROW_METS, METRICS, EXTRA, METRIC, HOLIDAYS, EVENTS, WD,
     div, pct, dnum, iso, dow, isOff, monthDays, weekInfo,
     prepare, daily, addSeries, naIn, periods, compareIdx, rangeIdx, sumIdx, value, seriesValues,
+    SHOCK, shockFactor, shockIdx, shockValue,
     tree, children, keyWhere, avgOf, weekdaySplit, weekdayAdjusted, expSets, expectRow, baseline, sameDateIn, mixDecompose,
     fmt, fmtNum, scaled, unit, mergeBackup,
   };
